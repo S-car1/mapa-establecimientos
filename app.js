@@ -2,6 +2,7 @@ const COMUNAS_COBERTURA = ["La Pintana", "El Bosque", "San Bernardo", "Calera De
 const NOMINATIM = "https://nominatim.openstreetmap.org";
 const OSRM = "https://router.project-osrm.org";
 const TOP_N_RUTA_REAL = 8; // a estos les calculamos ruta real (no solo línea recta)
+const RADIOS_KM = [1, 2, 3]; // anillos de distancia alrededor del pin del usuario
 
 let establecimientos = [];
 let bounds = null; // L.latLngBounds
@@ -30,6 +31,7 @@ const iconHogar = L.divIcon({
 });
 
 let markers = new Map(); // rbd -> marker
+const radiusLayer = L.layerGroup().addTo(map);
 let userMarker = null;
 let userLatLng = null;
 let userLabel = "";
@@ -283,6 +285,35 @@ el.form.addEventListener("submit", async (ev) => {
   }
 });
 
+// ---------- Anillos de distancia alrededor del pin del usuario ----------
+
+function renderRadiusRings(latlng) {
+  radiusLayer.clearLayers();
+  RADIOS_KM.forEach((km, i) => {
+    const t = i / (RADIOS_KM.length - 1 || 1); // 0 (anillo interior) -> 1 (exterior)
+    L.circle(latlng, {
+      radius: km * 1000,
+      color: "#1d4ed8",
+      weight: 1.5,
+      opacity: 0.55 - t * 0.25,
+      fillColor: "#1d4ed8",
+      fillOpacity: 0.09 - t * 0.05,
+      dashArray: i === RADIOS_KM.length - 1 ? "4 6" : null,
+      interactive: false,
+    }).addTo(radiusLayer);
+
+    const labelLatLng = L.latLng(latlng.lat + km / 111.32, latlng.lng);
+    L.marker(labelLatLng, {
+      icon: L.divIcon({
+        className: "",
+        html: `<span class="ring-label">${km} km</span>`,
+        iconSize: null,
+      }),
+      interactive: false,
+    }).addTo(radiusLayer);
+  });
+}
+
 // ---------- Clic en el mapa: geocodificación inversa (como Google Maps) ----------
 
 map.on("click", async (ev) => {
@@ -314,6 +345,7 @@ function setUserLocation(lat, lng, label) {
     const p = userMarker.getLatLng();
     reverseFromDrag(p.lat, p.lng);
   });
+  renderRadiusRings(userLatLng);
 
   map.panTo(userLatLng);
   if (map.getZoom() < 14) map.setZoom(14);
@@ -332,6 +364,7 @@ async function reverseFromDrag(lat, lng) {
     userLatLng = L.latLng(lat, lng);
     userLabel = label;
     userMarker.setPopupContent(`<b>Tu dirección</b>${label}`);
+    renderRadiusRings(userLatLng);
     el.status.textContent = `Ubicación: ${label}`;
     renderResults();
   } catch (e) { /* deja la posición igual si falla */ }
@@ -401,9 +434,11 @@ function renderResults() {
   el.summary.textContent = `${withDist.length} establecimientos ordenados por cercanía a "${userLabel}".`;
   el.list.innerHTML = "";
 
+  const radioMax = RADIOS_KM[RADIOS_KM.length - 1];
   withDist.forEach((e, i) => {
     const li = document.createElement("li");
-    li.className = `result-item ${e.tipo}`;
+    const fueraDeRadio = e.km > radioMax;
+    li.className = `result-item ${e.tipo}${fueraDeRadio ? " far" : ""}`;
     li.dataset.rbd = e.rbd;
     const t = estimarTiempos(e.km);
     li.innerHTML = `
@@ -415,6 +450,7 @@ function renderResults() {
           <span class="dist">${e.km.toFixed(2)} km</span> en línea recta
           · ~${t.caminando} min caminando · ~${t.auto} min en auto
         </span>
+        ${fueraDeRadio ? `<br><span class="far-flag">Fuera de ${radioMax} km</span>` : ""}
         ${e.aproximado ? '<br><span class="approx-flag">Ubicación aproximada, en verificación</span>' : ""}
       </div>
     `;
